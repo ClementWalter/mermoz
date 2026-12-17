@@ -1036,6 +1036,7 @@ struct ReplyBar: View {
     @State private var editing = false
     @State private var dropTargeted = false
     @State private var pasteMonitor: Any?
+    @State private var selection: TextSelection?
 
     var body: some View {
         let draft = model.inlineReply(detail)
@@ -1150,10 +1151,16 @@ struct ReplyBar: View {
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Reply…", text: text, axis: .vertical)
+                TextField("Reply…", text: text, selection: $selection, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
                     .focused($focused)
+                    // A macOS TextField ends editing on ↩: the reply takes it as a new line instead.
+                    .onKeyPress(keys: [.return]) { press in
+                        guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+                        (text.wrappedValue, selection) = ReplyNewline.insert(into: text.wrappedValue, at: selection)
+                        return .handled
+                    }
                     .onExitCommand { focused = false }
                     // The field appears on r or a click: the keyboard goes straight to it.
                     .onAppear { if editing { focused = true } }
@@ -1206,6 +1213,20 @@ struct ReplyBar: View {
             }
             return attached ? nil : e
         }
+    }
+}
+
+/// The line break ↩ types in the reply.
+enum ReplyNewline {
+    /// `text` with the selection replaced by a line break (at the end without one), and
+    /// the cursor just after it.
+    static func insert(into text: String, at selection: TextSelection?) -> (String, TextSelection) {
+        var range = text.endIndex..<text.endIndex
+        if case let .selection(r)? = selection?.indices, r.upperBound <= text.endIndex { range = r }
+        var out = text
+        out.replaceSubrange(range, with: "\n")
+        let cursor = out.index(out.startIndex, offsetBy: text.distance(from: text.startIndex, to: range.lowerBound) + 1)
+        return (out, TextSelection(insertionPoint: cursor))
     }
 }
 

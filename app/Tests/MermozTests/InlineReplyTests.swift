@@ -1,6 +1,6 @@
 /// r writes the reply in the chat's own composer, not the full window: the keyboard goes
-/// there, single-key shortcuts stand aside while it has it, ⌘↩ sends, Esc leaves it with
-/// the draft kept, and ⤢ (or the recipients) opens the full window with the draft.
+/// there, single-key shortcuts stand aside while it has it, ↩ starts a new line, ⌘↩ sends,
+/// Esc leaves it with the draft kept, and ⤢ (or the recipients) opens the full window with the draft.
 import AppKit
 @testable import MermozKit
 import SwiftUI
@@ -58,6 +58,23 @@ private final class Window {
     }
 
     var typing: Bool { window.firstResponder?.isTyping ?? false }
+
+    /// ↩ with `modifiers`, as the window hands it to whatever has the keyboard.
+    func returnKey(_ modifiers: NSEvent.ModifierFlags = []) {
+        window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                                          windowNumber: window.windowNumber, context: nil, characters: "\r",
+                                          charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+    }
+
+    /// The reply holds `body` with the cursor after its first `at` characters.
+    func type(_ body: String, cursorAt at: Int) async {
+        var c = model.inlineReply(detail(1))
+        c.body = body
+        model.setInlineReply(c, for: detail(1))
+        await settle()
+        (window.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: at, length: 0))
+        await settle()
+    }
 
     /// Esc, as the window hands it to whatever has the keyboard.
     func escape() {
@@ -124,6 +141,36 @@ private final class Window {
     #expect(w.model.inlineReply(detail(1)).body == "Yes, at the front desk.")
 }
 
+@Test func returnStartsANewLineAtTheCursor() async {
+    let w = await Window()
+    await w.reply()
+    await w.type("Bonjour,Merci", cursorAt: 8)
+    w.returnKey()
+    await w.settle()
+    #expect(w.model.inlineReply(detail(1)).body == "Bonjour,\nMerci")
+}
+
+@Test func returnDoesNotSendTheReply() async {
+    let w = await Window()
+    var sent = false
+    w.model.sendOverride = { _ in sent = true; return true }
+    await w.reply()
+    await w.type("Bonjour,", cursorAt: 8)
+    w.returnKey()
+    await w.settle()
+    #expect(!sent)
+}
+
+@Test func cmdReturnAddsNoLineBreak() async {
+    let w = await Window()
+    w.model.sendOverride = { _ in false }
+    await w.reply()
+    await w.type("Bonjour,", cursorAt: 8)
+    w.returnKey(.command)
+    await w.settle()
+    #expect(w.model.inlineReply(detail(1)).body == "Bonjour,")
+}
+
 @Test func escInTheReplyKeepsTheConversationOpen() async {
     let w = await Window()
     await w.reply()
@@ -132,6 +179,29 @@ private final class Window {
     await w.settle()
     #expect(w.model.selectedThreadId == "t1")
 }
+}
+
+// MARK: ↩ in the reply
+
+@Test func newlineGoesAtTheCursor() {
+    let text = "ab"
+    #expect(ReplyNewline.insert(into: text, at: TextSelection(insertionPoint: text.index(after: text.startIndex))).0 == "a\nb")
+}
+
+@Test func newlineReplacesTheSelection() {
+    let text = "abcd"
+    let r = text.index(after: text.startIndex)..<text.index(text.startIndex, offsetBy: 3)
+    #expect(ReplyNewline.insert(into: text, at: TextSelection(range: r)).0 == "a\nd")
+}
+
+@Test func newlineWithoutASelectionGoesAtTheEnd() {
+    #expect(ReplyNewline.insert(into: "ab", at: nil).0 == "ab\n")
+}
+
+@Test func theCursorFollowsTheNewline() {
+    let text = "ab"
+    let (out, sel) = ReplyNewline.insert(into: text, at: TextSelection(insertionPoint: text.index(after: text.startIndex)))
+    #expect(sel.indices == .selection(out.index(out.startIndex, offsetBy: 2)..<out.index(out.startIndex, offsetBy: 2)))
 }
 
 // MARK: expand
